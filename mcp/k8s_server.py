@@ -178,6 +178,80 @@ def get_resource_events(namespace: str = "default", limit: int = 15) -> dict:
   except Exception as e:
     return {"error": f"Failed to fetch resource events: {str(e)}"}
 
+@mcp.tool()
+def get_node_resource_allocation() -> dict:
+  """Calculates total CPU and memory requested across all running pods across all namespaces versus node allocatable capacity."""
+  try:
+    v1 = client.CoreV1Api()
+    pods = v1.list_pod_for_all_namespaces(
+        field_selector="status.phase=Running"
+    ).items
+    nodes = v1.list_node().items
+
+    if not nodes:
+      return {"error": "No nodes found"}
+
+    node = nodes[0]
+    allocatable_cpu = node.status.allocatable.get("cpu", "1")
+    allocatable_mem = node.status.allocatable.get("memory", "0Ki")
+
+    def parse_cpu(val: str) -> int:
+      if not val:
+        return 0
+      val_s = str(val)
+      if val_s.endswith("m"):
+        return int(val_s[:-1])
+      return int(float(val_s) * 1000)
+
+    def parse_memory(val: str) -> int:
+      if not val:
+        return 0
+      val_s = str(val)
+      units = {
+          "Ki": 1024,
+          "Mi": 1024**2,
+          "Gi": 1024**3,
+          "K": 1000,
+          "M": 1000**2,
+          "G": 1000**3,
+      }
+      for u, mul in units.items():
+        if val_s.endswith(u):
+          return int(val_s[: -len(u)]) * mul
+      return int(val_s)
+
+    total_cpu_req_m = 0
+    total_mem_req_bytes = 0
+
+    for p in pods:
+      for c in p.spec.containers:
+        reqs = (c.resources.requests or {}) if c.resources else {}
+        total_cpu_req_m += parse_cpu(reqs.get("cpu", "0"))
+        total_mem_req_bytes += parse_memory(reqs.get("memory", "0"))
+
+    alloc_cpu_m = parse_cpu(allocatable_cpu)
+    alloc_mem_bytes = parse_memory(allocatable_mem)
+
+    return {
+        "node_name": node.metadata.name,
+        "allocatable": {
+            "cpu_millicores": alloc_cpu_m,
+            "memory_mb": alloc_mem_bytes // (1024 * 1024),
+        },
+        "requested": {
+            "cpu_millicores": total_cpu_req_m,
+            "memory_mb": total_mem_req_bytes // (1024 * 1024),
+            "cpu_percent": round(
+                (total_cpu_req_m / max(alloc_cpu_m, 1)) * 100, 1
+            ),
+            "memory_percent": round(
+                (total_mem_req_bytes / max(alloc_mem_bytes, 1)) * 100, 1
+            ),
+        },
+    }
+  except Exception as e:
+    return {"error": f"Failed to compute allocation: {str(e)}"}
+
 
 if __name__ == "__main__":
   mcp.run(transport="sse", host="0.0.0.0", port=8000)

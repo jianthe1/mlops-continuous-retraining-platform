@@ -1,5 +1,6 @@
 import os
 import sys
+from pathlib import Path
 
 # 1. Sanitize invalid system SSL variables before loading network libs
 if "SSL_CERT_FILE" in os.environ and not os.path.exists(os.environ["SSL_CERT_FILE"]):
@@ -15,6 +16,22 @@ from google.genai import types
 
 MCP_SERVER_URL = os.getenv("MCP_SERVER_URL", "http://localhost:8000/sse")
 VERBOSE = False
+
+def load_skill_instructions() -> str:
+    """Loads system instructions from SKILL.md with a fallback."""
+    candidate_paths = [
+        Path(__file__).resolve().parent.parent / "SKILL.md",  # Root directory
+        Path(__file__).resolve().parent / "SKILL.md",         # Inside mcp/
+        Path("SKILL.md")                                      # Current working directory
+    ]
+    for p in candidate_paths:
+        if p.exists():
+            print(f"[*] Loaded SRE & MLOps skill from: {p}")
+            with open(p, "r", encoding="utf-8") as f:
+                return f.read()
+
+    print("[!] Warning: SKILL.md not found. Using default minimal SRE prompt.")
+    return "You are an expert Kubernetes Site Reliability Engineer (SRE)."
 
 def clean_schema_for_gemini(schema):
     """Recursively removes OpenAPI attributes unsupported by the Gemini API."""
@@ -57,6 +74,7 @@ async def run_interactive_agent():
         sys.exit(1)
 
     gemini_client = genai.Client(api_key=api_key)
+    system_instruction = load_skill_instructions()
 
     print(f"Connecting to MCP Server at: {MCP_SERVER_URL} ...")
     try:
@@ -74,16 +92,6 @@ async def run_interactive_agent():
             ]
 
             gemini_tools = [types.Tool(function_declarations=func_declarations)]
-
-            system_instruction = (
-                "You are an expert Kubernetes Site Reliability Engineer (SRE).\n"
-                "Diagnostic Rules:\n"
-                "1. Always correlate warning events with live pod statuses from `list_pods`.\n"
-                "2. If a warning event targets a pod absent from `list_pods`, flag it as a historical artifact.\n"
-                "3. If a running pod has 0 restarts, past readiness failures were transient startup delays, not active outages.\n"
-                "4. When diagnosing nodes, verify conditions (MemoryPressure, DiskPressure, PIDPressure) and allocatable headroom.\n"
-                "5. Present findings concisely: Active Incidents first, then Historical Artifacts, followed by Actionable Recommendations."
-            )
 
             chat = gemini_client.chats.create(
                 model="gemini-2.5-flash",

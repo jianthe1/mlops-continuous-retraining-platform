@@ -1,0 +1,53 @@
+def mergeCommitSuccess = true
+
+pipeline {
+    agent any
+      environment {
+        PROJECT_NAME = "GGL"
+        PROJECT_ENV = "STG"
+        APP_NAME = "infra-gateway"
+        IMAGE_BUILD_TAG = ''
+        APP_NAMESPACE = "ggl"
+        GITLAB_PAT = 'CASH_GITLAB'
+        GITLAB_TOKEN = credentials('JOHNNY_CASH_PAT')
+        GITLAB_SOURCE_BRANCH = "main"
+        GITLAB_REPO = 'http'
+        repo_path = ""
+        slack_channel = #ggl-alert,#ggl-cicd
+        randomString = ""
+        session_file = ""
+        GITLAB_SOURCE_REPOHTTP = "${env.gitlabSourceRepoHttpUrl}"
+      }
+
+    stages {
+      stage('Pull and Merge Code') {
+        steps {
+          script {
+            git url: "${GITLAB_REPO}", branch: "${GITLAB_SOURCE_BRANCH}", credentialsId: "${GITLAB_PAT}"
+
+            sh "git status"
+            sh "git checkout ${GITLAB_SOURCE_BRANCH}"
+          }
+        }
+      }
+
+    stage('Build and Containerize') {
+    steps {
+        script {
+            // Set variables
+            def IMAGE_BUILD_TAG = "${latestCommitHash}-stg"
+            env.COMMIT_URL = commitUrl
+
+            // Log in to Amazon ECR
+            sh """
+                aws ecr get-login-password --region ap-northeast-1 | \
+                docker login --username AWS --password-stdin ${ECR_URL}
+            """
+
+            // Build Docker image
+            sh "docker build -t ${ECR_URL}/${APP_NAME}:${IMAGE_BUILD_TAG} ."
+        }
+    }
+} 
+    }
+}
